@@ -134,6 +134,8 @@ shinyUI(
    # navbarPage(HTML("<p style='font-size: 24px;color: dodgerblue;'>", appTitle,"</p>"), 
   	navbarPage(title="", 
   	## navbarPage(title="CellMinerCDB | Genomics and Pharmacology Facility", ## JW***
+  	         # windowTitle sets the single <title>; otherwise title="" emits an empty one first and GA4/DAP record "(not set)"
+  	         windowTitle=appTitle,
   	         id="nv",
 						 inverse=FALSE,
 						 header = list(tags$head(includeCSS("www/css/hacks.css")),
@@ -153,16 +155,20 @@ shinyUI(
 						 							 #tags$script(includeScript("www/js/parse_input.js")),
 						 				##			 tags$head(includeScript("www/js/google-analytics.js")), ## old
 						 							 ## new GA4
-						 							 tags$head(HTML(
+						 							 # content_group = app name, so GA4 can count users per app; debug_mode (dev/local only) shows events in DebugView
+						 							 tags$head(HTML(paste0(
 						 							 "<script async src='https://www.googletagmanager.com/gtag/js?id=G-2Y2FCKE28Y'></script>
 						 							 <script>
 						 							     window.dataLayer = window.dataLayer || [];
 						 							   function gtag(){dataLayer.push(arguments);}
 						 							   gtag('js', new Date());
-						 							   
-						 							   gtag('config', 'G-2Y2FCKE28Y');
+						 							   var gaConfig = {content_group: ", jsonlite::toJSON(appTitle, auto_unbox=TRUE), "};
+						 							   if (/^(localhost|127\\.0\\.0\\.1|appshare-dev\\.)/.test(location.hostname)) gaConfig.debug_mode = true;
+						 							   gtag('config', 'G-2Y2FCKE28Y', gaConfig);
 						 							   </script>"
-						 							 )),
+						 							 ))),
+						 							 # GA4 events for tab views, analyses, downloads and errors
+						 							 tags$head(includeScript("www/js/gpf-analytics.js")),
 						 							 ## end GA4
 						 							 #JMR USWDS Update JW***
 						 							 tags$head(tags$script(src="uswds/js/uswds-init.min.js")),
@@ -196,7 +202,6 @@ shinyUI(
                                 }
                              "))
 						 				      ),
-						 							 tags$head(tags$title("CellMinerCDB")),
 						 							 tags$head(tags$meta(name="description",content="CellMiner Cross Database (CellMinerCDB) is the first web application to allow translational researchers to conduct analyses across all major cancer cell line pharmacogenomic data sources from NCI-DTP NCI-60, Sanger GDSC, and Broad CCLE/CTRP"),
 						 							           tags$meta(name = "viewport", content = "width=1600")),
 						 							 tags$head(HTML("<script type=\"application/ld+json\">
