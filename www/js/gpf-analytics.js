@@ -4,7 +4,8 @@
 //
 // Events (register the parameters as event-scoped custom dimensions in GA4):
 //   page_view      virtual page per tab: <app path>/tab/<parent>/<child>
-//   analysis_view  a result output rendered; analysis, x_dataset, x_type, x_id, y_dataset, y_type, y_id, algorithm
+//   analysis_view  a result output rendered; analysis, x_dataset, x_type, x_id, y_dataset, y_type, y_id, algorithm,
+//                  default_inputs (yes = inputs still at the app's preset values, no = user changed one)
 //                  (multivariate: x_* = predictors, y_* = response)
 //   file_download  link_id, section
 //   app_error      error_type (disconnected | output_error | validation), section
@@ -82,18 +83,30 @@
   }
 
   function init($) {
+    var lastPage = null;
     $(document).on("shown.bs.tab", function (e) {
       try {
+        // Shiny triggers a bare "shown" on conditionalPanels, which jQuery also delivers here.
+        if (e.namespace !== "bs.tab") return;
         var labels = enclosingTabLabels(e.target, $);
         var own = $(e.target).text().trim();
         if (own) labels.push(own);
         if (!labels.length) return;
+        var location = window.location.origin + basePath() + "tab/" + labels.map(slug).join("/");
+        // Some tabsets fire shown.bs.tab twice for one click (Bootstrap 3 compatibility layer).
+        if (location === lastPage) return;
+        lastPage = location;
         send("page_view", {
-          page_location: window.location.origin + basePath() + "tab/" + labels.map(slug).join("/"),
+          page_location: location,
           page_title: document.title + " - " + labels.join(" > ")
         });
       } catch (err) { /* ignore */ }
     });
+
+    // Inputs as they were when each analysis first rendered are the app's presets (the app may
+    // adjust an input while starting up, so its very first value is not reliable). Analyses still
+    // on presets are flagged so reports can separate them from what users actually chose.
+    var presets = {};
 
     // Shiny only renders visible outputs, so this counts results a user actually saw.
     // Re-renders with identical inputs (e.g. window resize) are not counted twice.
@@ -103,10 +116,16 @@
         var spec = ANALYSES[e.name];
         if (!spec) return;
         var params = { analysis: spec.analysis };
+        var onPresets = true;
         for (var key in spec.params) {
-          var v = clip(inputValue(spec.params[key]));
+          var name = spec.params[key];
+          var v = clip(inputValue(name));
+          var norm = v === undefined ? "" : v.toLowerCase();
+          if (!Object.prototype.hasOwnProperty.call(presets, name)) presets[name] = norm;
+          if (presets[name] !== norm) onPresets = false;
           if (v !== undefined) params[key] = v;
         }
+        params.default_inputs = onPresets ? "yes" : "no";
         var signature = JSON.stringify(params);
         if (lastSent[e.name] === signature) return;
         lastSent[e.name] = signature;
@@ -125,13 +144,25 @@
       } catch (err) { /* ignore */ }
     });
 
+    // Outputs often fail validation for a moment while inputs initialise; an error is only
+    // reported if the output has not rendered successfully within ERROR_DELAY_MS.
+    var ERROR_DELAY_MS = 3000;
+    var pendingErrors = {};
+    $(document).on("shiny:value", function (e) {
+      if (pendingErrors[e.name]) { clearTimeout(pendingErrors[e.name]); delete pendingErrors[e.name]; }
+    });
     $(document).on("shiny:error", function (e) {
       try {
         var err = e.error || {};
         if (!err.message) return; // req()/silent errors
         var types = [].concat(err.type || []);
         var validation = types.some(function (t) { return /validation/.test(t); });
-        send("app_error", { error_type: validation ? "validation" : "output_error", section: e.name });
+        var name = e.name;
+        clearTimeout(pendingErrors[name]);
+        pendingErrors[name] = setTimeout(function () {
+          delete pendingErrors[name];
+          send("app_error", { error_type: validation ? "validation" : "output_error", section: name });
+        }, ERROR_DELAY_MS);
       } catch (x) { /* ignore */ }
     });
 
